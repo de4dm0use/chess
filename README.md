@@ -4,7 +4,7 @@ A lightweight browser chess app published with GitHub Pages. Play on one device 
 
 ## Features
 
-- Legal chess rules powered by \`chess.js\` (including castling, en passant, promotion, checkmate and draws).
+- Legal chess rules powered by `chess.js` (including castling, en passant, promotion, checkmate and draws).
 - Local two-player games, undo, restart and board flip.
 - Email/password accounts with a public chess username.
 - Live public lobby: create a game as White or join an open game as Black.
@@ -21,16 +21,16 @@ https://de4dm0use.github.io/chess/
 ## Publish with GitHub Pages
 
 1. Open **Settings → Pages** in this repository.
-2. Under **Build and deployment**, select **Deploy from a branch**.
-3. Select branch **main** and folder **/(root)**, then save.
+2. Under **Build and deployment**, set the source to **GitHub Actions**.
+3. The workflow in `.github/workflows/pages.yml` deploys the static site whenever you push to `main`.
 4. In Supabase Auth URL Configuration, set the Site URL to `https://de4dm0use.github.io/chess/` and add it to the Redirect URLs.
-5. Open the Pages URL once the deployment is complete.
+5. Check the repository's **Actions** tab for the first deployment, then open the Pages URL once it completes.
 
 You can run it locally with a static HTTP server:
 
-\`\`\`bash
+```bash
 python -m http.server 8000
-\`\`\`
+```
 
 Then open http://localhost:8000.
 
@@ -40,17 +40,17 @@ The frontend uses the project's public publishable key. That key is designed to 
 
 The backend uses two app-specific tables:
 
-- \`chess_profiles\` — usernames linked to Supabase Auth users.
-- \`chess_games\` — lobby state, FEN, PGN and match results.
+- `chess_profiles` — usernames linked to Supabase Auth users.
+- `chess_games` — lobby state, FEN, PGN and match results.
 
-Both tables have Row Level Security enabled. Clients can read the public lobby and player usernames, but cannot directly write online game state. Game creation, joining, moves, resignation and cancellation are handled by the \`chess-online\` Edge Function. The function authenticates the user's session and validates every move with \`chess.js\` before committing it.
+Both tables have Row Level Security enabled. Clients can read the public lobby and player usernames, but cannot directly write online game state. Game creation, joining, moves, resignation and cancellation are handled by the `chess-online` Edge Function. The function authenticates the user's session and validates every move with `chess.js` before committing it.
 
 The deployed project is in the EU West region. The migration and Edge Function source are also kept in this repository:
 
-- \`supabase/migrations/20261219174302_chess_accounts_and_online_games.sql\`
-- \`supabase/functions/chess-online/index.ts\`
+- `supabase/migrations/20261219174302_chess_accounts_and_online_games.sql`
+- `supabase/functions/chess-online/index.ts`
 
-The Edge Function uses Supabase's server-side \`SUPABASE_SERVICE_ROLE_KEY\` environment variable. Never copy that key into \`app.js\`, HTML, CSS or any public GitHub file.
+The Edge Function uses Supabase's server-side `SUPABASE_SERVICE_ROLE_KEY` environment variable. Never copy that key into `app.js`, HTML, CSS or any public GitHub file.
 
 ## Account setup
 
