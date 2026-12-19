@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b111b">
   <meta name="description" content="Play chess online with friends or locally. Create an account, find a match and improve your game.">
   <title>Chess — Play online</title>
-  <link rel="stylesheet" href="./styles.css?v=2">
+  <link rel="stylesheet" href="./styles.css?v=3">
 </head>
 <body>
   <header class="topbar">
@@ -72,6 +72,23 @@
             <div class="panel-heading"><h3>Moves</h3><span id="moveCount" class="mini-label">0 PLY</span></div>
             <div id="moveList" class="move-list"><div class="empty-state">Moves will show up here.</div></div>
           </section>
+          <section class="panel review-panel">
+            <div class="panel-heading"><h3>Stockfish review</h3><span id="reviewStatus" class="mini-label">READY</span></div>
+            <p class="review-copy">Analyse the moves in this game with Stockfish running locally in your browser.</p>
+            <div class="review-controls">
+              <label for="reviewDepth">Depth</label>
+              <select id="reviewDepth" aria-label="Stockfish analysis depth">
+                <option value="10">10 · Quick</option>
+                <option value="12" selected>12 · Balanced</option>
+                <option value="14">14 · Detailed</option>
+              </select>
+            </div>
+            <button id="reviewGame" class="primary block" type="button" disabled>Review with Stockfish</button>
+            <button id="cancelReview" class="secondary block hidden" type="button">Cancel review</button>
+            <div id="reviewSummary" class="review-summary hidden"></div>
+            <div id="reviewResults" class="review-results"></div>
+            <small class="review-footnote">Stockfish 19 · lite single-threaded build · GPL-3.0</small>
+          </section>
           <section class="panel game-help">
             <div class="eyebrow">HOW TO PLAY</div>
             <h3>Pick a piece.<br>Make your move.</h3>
@@ -114,7 +131,7 @@
         <section class="panel auth-card">
           <div class="eyebrow">WELCOME BACK</div><h3>Sign in</h3>
           <form id="signInForm">
-            <label>Email<input id="signInEmail" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+            <label>Username<input id="signInUsername" type="text" autocomplete="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" placeholder="Your username"></label>
             <label>Password<input id="signInPassword" type="password" autocomplete="current-password" required minlength="6" placeholder="Your password"></label>
             <button class="primary block" type="submit">Sign in</button>
           </form>
@@ -123,9 +140,9 @@
         <section class="panel auth-card">
           <div class="eyebrow">NEW AROUND HERE?</div><h3>Create account</h3>
           <form id="signUpForm">
-            <label>Chess username<input id="signUpUsername" type="text" autocomplete="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" placeholder="e.g. KnightOwl"></label>
+            <label>Username<input id="signUpUsername" type="text" autocomplete="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" placeholder="Choose a username"></label>
             <small class="field-hint">3–20 letters, numbers or underscores.</small>
-            <label>Email<input id="signUpEmail" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+            
             <label>Password<input id="signUpPassword" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters"></label>
             <button class="primary block" type="submit">Create account</button>
           </form>
@@ -134,7 +151,7 @@
       </div>
       <div id="accountSignedIn" class="panel account-profile hidden">
         <div class="profile-avatar">♞</div>
-        <div class="profile-main"><div class="eyebrow">SIGNED IN</div><h3 id="profileUsername">Player</h3><p id="profileEmail" class="muted"></p><p id="profileMessage" class="inline-status"></p></div>
+        <div class="profile-main"><div class="eyebrow">SIGNED IN</div><h3 id="profileUsername">Player</h3><p id="profileMessage" class="inline-status"></p></div>
         <button id="signOut" class="secondary">Sign out</button>
       </div>
       <div id="usernameSetup" class="panel username-setup hidden">
@@ -147,6 +164,6 @@
     <footer class="site-footer"><span>CHESS · PLAY FAIR · HAVE FUN</span><span>Legal moves powered by chess.js</span></footer>
   </main>
 
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </body>
 </html>
