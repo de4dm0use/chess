@@ -132,7 +132,7 @@ function renderGameHeader() {
   $("resetGame").disabled = online || !state.chess.history().length;
   renderMoveList();
   if ($("flipBoard")) $("flipBoard").classList.toggle("hidden", online);
-  if ($("reviewGame")) $("reviewGame").disabled = !history.length || state.reviewBusy;
+  if ($("reviewGame")) $("reviewGame").disabled = !state.chess.history().length || state.reviewBusy;
 }
 
 function renderBoard() {
