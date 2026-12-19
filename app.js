@@ -590,7 +590,10 @@ function bindEvents() {
     message("signUpMessage", "Creating account…");
     const { data, error } = await supabase.auth.signUp({
       email: $("signUpEmail").value.trim(),
-      password: $("signUpPassword").value
+      password: $("signUpPassword").value,
+      options: {
+        emailRedirectTo: window.location.origin + window.location.pathname
+      }
     });
     if (error) {
       message("signUpMessage", error.message, true);
