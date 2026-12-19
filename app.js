@@ -245,6 +245,8 @@ async function playMove(from, to, promotion = "q") {
 }
 
 function startLocalGame() {
+  if (state.mode === "online" && state.game?.status === "in_progress" &&
+      !confirm("Start a local game? Your online game will remain open and will not be resigned.")) return;
   stopGameSubscription();
   state.mode = "local";
   state.game = null;
@@ -382,7 +384,7 @@ function renderLobbyItems(node, games, isHistory = false) {
         : canOpen
           ? '<button class="secondary" data-open="' + game.id + '">Open game</button>'
           : '<span class="mini-label">' + game.status + '</span>';
-      const cancel = !isHistory && game.status === "waiting" && game.white_player === state.user?.id
+      const cancel = game.status === "waiting" && game.white_player === state.user?.id
         ? '<button class="secondary" data-cancel="' + game.id + '">Cancel</button>' : "";
       return '<div class="lobby-item"><div><b>' + escapeHtml(title) + '</b><small>' + detail +
         new Date(game.created_at).toLocaleString() + '</small></div><div class="lobby-buttons">' + button + cancel + '</div></div>';
@@ -475,7 +477,7 @@ async function createProfile(username) {
     throw new Error("Use 3–20 letters, numbers or underscores.");
   }
   const { data, error } = await supabase.from("chess_profiles")
-    .insert({ user_id: state.user.id, username: clean })
+    .upsert({ user_id: state.user.id, username: clean }, { onConflict: "user_id" })
     .select("user_id,username").single();
   if (error) {
     if (error.code === "23505") throw new Error("That username is already taken. Try another one.");
@@ -507,6 +509,12 @@ async function handleAuthSession(session) {
         }
       }
     } else {
+      if (state.mode === "online") {
+        stopGameSubscription();
+        state.mode = null;
+        state.game = null;
+        hideGame();
+      }
       state.user = null;
       await setSignedInUser(null);
     }
