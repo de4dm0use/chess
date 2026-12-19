@@ -26,7 +26,7 @@ jobs:
 
       - name: Validate JavaScript
         run: |
-          node --check app.js
+          node --input-type=module --check < app.js
           node --check stockfish-worker.js
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
