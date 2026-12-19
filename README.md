@@ -23,7 +23,7 @@ https://de4dm0use.github.io/chess/
 1. Open **Settings → Pages** in this repository.
 2. Under **Build and deployment**, set the source to **GitHub Actions**, then save. GitHub requires this one-time setup by a repository owner.
 3. Re-run the `Deploy Chess to GitHub Pages` workflow from the **Actions** tab, or push another commit to `main`.
-4. In Supabase Auth URL Configuration, set the Site URL to `https://de4dm0use.github.io/chess/` and add it to the Redirect URLs.
+4. In Supabase Auth URL Configuration, add `https://de4dm0use.github.io/chess/` to **Redirect URLs**. Keep the existing global Site URL unchanged because this Supabase project is also used by Darts Fantasy. Chess signup explicitly redirects confirmation links back to the Chess page.
 5. Open the Pages URL after the deployment workflow succeeds.
 
 You can run it locally with a static HTTP server:
@@ -56,7 +56,7 @@ The Edge Function uses Supabase's server-side `SUPABASE_SERVICE_ROLE_KEY` enviro
 
 Supabase Auth email/password sign-up is used. If email confirmation is enabled in the Supabase project, new users must click the confirmation email before signing in. The app stores the chosen username locally while the user confirms their email, then creates the profile on their first sign-in in that browser.
 
-For a production deployment, configure the Supabase Auth Site URL and Redirect URLs to include the GitHub Pages URL and any local development URL you use.
+Add the GitHub Pages URL and any local development URL (for example `http://localhost:8000/`) to Supabase Auth **Redirect URLs**. Do not change the shared project's global Site URL just for Chess.
 
 ## Privacy and limitations
 
