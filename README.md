@@ -21,10 +21,10 @@ https://de4dm0use.github.io/chess/
 ## Publish with GitHub Pages
 
 1. Open **Settings → Pages** in this repository.
-2. Under **Build and deployment**, set the source to **GitHub Actions**.
-3. The workflow in `.github/workflows/pages.yml` deploys the static site whenever you push to `main`.
+2. Under **Build and deployment**, set the source to **GitHub Actions**, then save. GitHub requires this one-time setup by a repository owner.
+3. Re-run the `Deploy Chess to GitHub Pages` workflow from the **Actions** tab, or push another commit to `main`.
 4. In Supabase Auth URL Configuration, set the Site URL to `https://de4dm0use.github.io/chess/` and add it to the Redirect URLs.
-5. Check the repository's **Actions** tab for the first deployment, then open the Pages URL once it completes.
+5. Open the Pages URL after the deployment workflow succeeds.
 
 You can run it locally with a static HTTP server:
 
