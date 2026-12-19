@@ -17,7 +17,7 @@ const state = {
   user: null, profile: null, chess: new Chess(), mode: null, game: null,
   selected: null, legal: [], flipped: false, lastMove: null,
   gameChannel: null, lobbyChannel: null, busy: false, pendingPromotion: null,
-  playerNames: {}, authLoading: false
+  playerNames: {}, authLoading: false, reviewBusy: false
 };
 
 function message(id, text, isError = false) {
@@ -131,11 +131,31 @@ function renderGameHeader() {
   $("undoMove").disabled = online || !state.chess.history().length;
   $("resetGame").disabled = online || !state.chess.history().length;
   renderMoveList();
+  if ($("flipBoard")) $("flipBoard").classList.toggle("hidden", online);
+  if ($("reviewGame")) $("reviewGame").disabled = !history.length || state.reviewBusy;
 }
 
 function renderBoard() {
   const board = $("board");
   if (!board) return;
+  const boardWrap = board.parentElement;
+  const blackBar = $("blackBar");
+  const whiteBar = $("whiteBar");
+  if (state.flipped) {
+    boardWrap.before(whiteBar);
+    boardWrap.after(blackBar);
+    whiteBar.style.marginTop = "0";
+    whiteBar.style.marginBottom = "10px";
+    blackBar.style.marginTop = "10px";
+    blackBar.style.marginBottom = "0";
+  } else {
+    boardWrap.before(blackBar);
+    boardWrap.after(whiteBar);
+    blackBar.style.marginTop = "0";
+    blackBar.style.marginBottom = "10px";
+    whiteBar.style.marginTop = "10px";
+    whiteBar.style.marginBottom = "0";
+  }
   const files = state.flipped ? "hgfedcba" : "abcdefgh";
   const ranks = state.flipped ? [1,2,3,4,5,6,7,8] : [8,7,6,5,4,3,2,1];
   $("rankLabels").innerHTML = ranks.map(rank => "<span>" + rank + "</span>").join("");
@@ -277,6 +297,7 @@ async function fetchPlayerNames(ids) {
 async function applyServerGame(game) {
   if (!game) return;
   state.game = game;
+  state.flipped = !!state.user && game.black_player === state.user.id;
   const replay = new Chess();
   try {
     if (game.pgn) replay.loadPgn(game.pgn);
@@ -460,7 +481,6 @@ async function loadProfile() {
   $("headerAccount").textContent = state.profile ? state.profile.username : "Finish profile";
   if (state.profile) {
     $("profileUsername").textContent = state.profile.username;
-    $("profileEmail").textContent = state.user.email || "";
     message("profileMessage", "Your account is ready for online games.");
     subscribeToLobby();
     refreshOnlineLists();
@@ -487,7 +507,6 @@ async function createProfile(username) {
   $("accountSignedIn").classList.remove("hidden");
   $("usernameSetup").classList.add("hidden");
   $("profileUsername").textContent = data.username;
-  $("profileEmail").textContent = state.user.email || "";
   $("headerAccount").textContent = data.username;
   message("profileMessage", "Username saved. You're ready to play online.");
   subscribeToLobby();
@@ -542,6 +561,251 @@ function leaveOnlineGame() {
   refreshOnlineLists();
 }
 
+
+async function authenticateWithUsername(action, username, password) {
+  const { data, error } = await supabase.functions.invoke("chess-online", {
+    body: { action, username, password }
+  });
+  if (error) {
+    let detail = error.message;
+    try {
+      const payload = await error.context?.json?.();
+      if (payload?.error) detail = payload.error;
+    } catch {}
+    throw new Error(detail || "Sign-in failed.");
+  }
+  if (data?.error) throw new Error(data.error);
+  if (!data?.session?.access_token || !data?.session?.refresh_token) {
+    throw new Error("The sign-in service did not return a session.");
+  }
+  const { error: sessionError } = await supabase.auth.setSession({
+    access_token: data.session.access_token,
+    refresh_token: data.session.refresh_token
+  });
+  if (sessionError) throw sessionError;
+  return data.user;
+}
+
+let stockfishWorker = null;
+let stockfishInitPromise = null;
+let stockfishInitStage = "idle";
+let stockfishReadyResolve = null;
+let stockfishReadyReject = null;
+let activeStockfishSearch = null;
+let reviewCancelled = false;
+
+function stockfishMessage(event) {
+  const line = String(event.data || "").trim();
+  if (stockfishInitStage === "uci" && line === "uciok") {
+    stockfishWorker.postMessage("setoption name Threads value 1");
+    stockfishWorker.postMessage("setoption name Hash value 48");
+    stockfishInitStage = "ready";
+    stockfishWorker.postMessage("isready");
+    return;
+  }
+  if (stockfishInitStage === "ready" && line === "readyok") {
+    stockfishInitStage = "done";
+    stockfishReadyResolve?.();
+    return;
+  }
+  if (!activeStockfishSearch) return;
+  if (line.startsWith("info ")) {
+    const depth = Number(line.match(/\bdepth (\d+)/)?.[1] || 0);
+    const cp = line.match(/\bscore cp (-?\d+)/);
+    const mate = line.match(/\bscore mate (-?\d+)/);
+    if (depth >= activeStockfishSearch.info.depth && (cp || mate)) {
+      activeStockfishSearch.info = {
+        depth,
+        type: cp ? "cp" : "mate",
+        value: Number((cp || mate)[1])
+      };
+    }
+  } else if (line.startsWith("bestmove ")) {
+    const search = activeStockfishSearch;
+    activeStockfishSearch = null;
+    clearTimeout(search.timeout);
+    search.resolve({
+      bestMove: line.split(/\s+/)[1] || null,
+      score: search.info
+    });
+  }
+}
+
+function ensureStockfish() {
+  if (stockfishInitPromise) return stockfishInitPromise;
+  stockfishInitPromise = new Promise((resolve, reject) => {
+    stockfishReadyResolve = resolve;
+    stockfishReadyReject = reject;
+    stockfishInitStage = "uci";
+    try {
+      stockfishWorker = new Worker("./stockfish-worker.js?v=1");
+      stockfishWorker.addEventListener("message", stockfishMessage);
+      stockfishWorker.addEventListener("error", event => {
+        stockfishReadyReject?.(new Error(event.message || "Stockfish failed to load."));
+      }, { once: true });
+      const timeout = setTimeout(() => {
+        if (stockfishInitStage !== "done") {
+          stockfishReadyReject?.(new Error("Stockfish took too long to start. Check your connection and try again."));
+        }
+      }, 30000);
+      stockfishWorker.addEventListener("message", event => {
+        if (String(event.data).trim() === "readyok") clearTimeout(timeout);
+      });
+      stockfishWorker.postMessage("uci");
+    } catch (error) {
+      reject(error);
+    }
+  }).catch(error => {
+    stockfishWorker?.terminate();
+    stockfishWorker = null;
+    stockfishInitPromise = null;
+    stockfishInitStage = "idle";
+    throw error;
+  });
+  return stockfishInitPromise;
+}
+
+function analyseFen(fen, depth) {
+  return new Promise((resolve, reject) => {
+    if (!stockfishWorker || activeStockfishSearch) {
+      reject(new Error("Stockfish is already analysing another position."));
+      return;
+    }
+    const search = {
+      info: { depth: 0, type: "cp", value: 0 },
+      resolve,
+      reject,
+      timeout: null
+    };
+    search.timeout = setTimeout(() => {
+      if (activeStockfishSearch !== search) return;
+      activeStockfishSearch = null;
+      stockfishWorker?.postMessage("stop");
+      reject(new Error("Stockfish analysis timed out."));
+    }, 45000);
+    activeStockfishSearch = search;
+    stockfishWorker.postMessage("position fen " + fen);
+    stockfishWorker.postMessage("go depth " + depth);
+  });
+}
+
+function engineScoreForMover(score, flip = false) {
+  if (!score) return null;
+  const value = score.type === "mate"
+    ? Math.sign(score.value) * (10000 - Math.min(Math.abs(score.value), 99) * 100)
+    : score.value;
+  return flip ? -value : value;
+}
+
+function classifyMove(loss, playedBest) {
+  if (playedBest) return "Best";
+  if (loss >= 250) return "Blunder";
+  if (loss >= 100) return "Mistake";
+  if (loss >= 50) return "Inaccuracy";
+  return "Good";
+}
+
+function uciForMove(move) {
+  return move.from + move.to + (move.promotion || "");
+}
+
+async function reviewCurrentGame() {
+  if (state.reviewBusy) return;
+  const pgn = state.mode === "online" ? state.game?.pgn : state.chess.pgn();
+  if (!pgn || !state.chess.history().length) {
+    message("reviewStatus", "Play some moves before reviewing.");
+    return;
+  }
+  const depth = Number($("reviewDepth").value || 12);
+  const game = new Chess();
+  try {
+    game.loadPgn(pgn);
+  } catch {
+    message("reviewStatus", "Could not load this game's move history.", true);
+    return;
+  }
+  const moves = game.history({ verbose: true });
+  if (!moves.length) return;
+
+  state.reviewBusy = true;
+  reviewCancelled = false;
+  $("reviewGame").classList.add("hidden");
+  $("cancelReview").classList.remove("hidden");
+  $("reviewSummary").classList.add("hidden");
+  $("reviewResults").innerHTML = "";
+  message("reviewStatus", "Starting Stockfish…");
+  const totals = { Best: 0, Good: 0, Inaccuracy: 0, Mistake: 0, Blunder: 0 };
+
+  try {
+    await ensureStockfish();
+    const replay = new Chess();
+    for (let i = 0; i < moves.length; i++) {
+      if (reviewCancelled) break;
+      const move = moves[i];
+      const beforeFen = replay.fen();
+      message("reviewStatus", "Reviewing move " + (i + 1) + " of " + moves.length + "…");
+      const before = await analyseFen(beforeFen, depth);
+      if (reviewCancelled) break;
+      replay.move({ from: move.from, to: move.to, promotion: move.promotion || "q" });
+      const after = await analyseFen(replay.fen(), depth);
+      const best = before.bestMove;
+      const playedBest = best === uciForMove(move);
+      const beforeValue = engineScoreForMover(before.score);
+      const afterValue = engineScoreForMover(after.score, true);
+      const loss = beforeValue === null || afterValue === null ? 0 : Math.max(0, beforeValue - afterValue);
+      const grade = classifyMove(loss, playedBest);
+      totals[grade] = (totals[grade] || 0) + 1;
+
+      let bestSan = best || "—";
+      if (best && /^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(best)) {
+        try {
+          const bestBoard = new Chess(beforeFen);
+          const bestMoveSan = bestBoard.move({
+            from: best.slice(0, 2),
+            to: best.slice(2, 4),
+            promotion: best.length > 4 ? best[4] : undefined
+          });
+          if (bestMoveSan) bestSan = bestMoveSan.san;
+        } catch {}
+      }
+
+      const shownLoss = beforeValue === null || afterValue === null ? "—" : Math.round(loss) + " cp lost";
+      const label = Math.floor(i / 2) + 1 + (move.color === "w" ? ". " : "… ") + move.san;
+      $("reviewResults").insertAdjacentHTML("beforeend",
+        '<div class="review-move"><strong>' + escapeHtml(label) +
+        '</strong><span class="review-grade ' + grade.toLowerCase() + '">' + grade +
+        '</span><small>Stockfish best: ' + escapeHtml(bestSan) + ' · ' + shownLoss + '</small></div>');
+    }
+
+    if (moves.length && !reviewCancelled) {
+      $("reviewSummary").innerHTML =
+        '<div class="review-stat"><b>' + totals.Best + '</b><small>Best</small></div>' +
+        '<div class="review-stat"><b>' + totals.Good + '</b><small>Good</small></div>' +
+        '<div class="review-stat"><b>' + totals.Inaccuracy + '</b><small>Inaccuracies</small></div>' +
+        '<div class="review-stat"><b>' + (totals.Mistake + totals.Blunder) + '</b><small>Mistakes + blunders</small></div>';
+      $("reviewSummary").classList.remove("hidden");
+    }
+    message("reviewStatus", reviewCancelled ? "Review cancelled" : "Finished · depth " + depth);
+  } catch (error) {
+    message("reviewStatus", error.message || "Stockfish review failed.", true);
+  } finally {
+    activeStockfishSearch = null;
+    stockfishWorker?.terminate();
+    stockfishWorker = null;
+    stockfishInitPromise = null;
+    stockfishInitStage = "idle";
+    state.reviewBusy = false;
+    $("cancelReview").classList.add("hidden");
+    $("reviewGame").classList.remove("hidden");
+    renderGameHeader();
+  }
+}
+
+function cancelStockfishReview() {
+  reviewCancelled = true;
+  if (activeStockfishSearch && stockfishWorker) stockfishWorker.postMessage("stop");
+}
+
 function bindEvents() {
   document.querySelectorAll(".nav-tab").forEach(button => button.addEventListener("click", () => setView(button.dataset.view)));
   $("newLocalGame").onclick = startLocalGame;
@@ -559,9 +823,12 @@ function bindEvents() {
     if (state.mode === "local") startLocalGame();
   };
   $("flipBoard").onclick = () => {
+    if (state.mode === "online") return;
     state.flipped = !state.flipped;
     renderBoard();
   };
+  $("reviewGame").onclick = reviewCurrentGame;
+  $("cancelReview").onclick = cancelStockfishReview;
   $("resignGame").onclick = resignOnlineGame;
   $("leaveGame").onclick = leaveOnlineGame;
   $("createOnlineGame").onclick = createOnlineGame;
@@ -573,12 +840,12 @@ function bindEvents() {
   $("signInForm").onsubmit = async event => {
     event.preventDefault();
     message("signInMessage", "Signing in…");
-    const { error } = await supabase.auth.signInWithPassword({
-      email: $("signInEmail").value.trim(),
-      password: $("signInPassword").value
-    });
-    if (error) message("signInMessage", error.message, true);
-    else message("signInMessage", "Signed in.");
+    try {
+      await authenticateWithUsername("login", $("signInUsername").value.trim(), $("signInPassword").value);
+      message("signInMessage", "Signed in.");
+    } catch (error) {
+      message("signInMessage", localiseError(error), true);
+    }
   };
   $("signUpForm").onsubmit = async event => {
     event.preventDefault();
@@ -588,29 +855,12 @@ function bindEvents() {
       return;
     }
     message("signUpMessage", "Creating account…");
-    const { data, error } = await supabase.auth.signUp({
-      email: $("signUpEmail").value.trim(),
-      password: $("signUpPassword").value,
-      options: {
-        emailRedirectTo: window.location.origin + window.location.pathname
-      }
-    });
-    if (error) {
-      message("signUpMessage", error.message, true);
-      return;
-    }
-    localStorage.setItem("chess.pending_username", username);
-    if (data.session && data.user) {
-      state.user = data.user;
-      try {
-        await createProfile(username);
-        localStorage.removeItem("chess.pending_username");
-        message("signUpMessage", "Account created. You're ready to play.");
-      } catch (profileError) {
-        message("signUpMessage", localiseError(profileError), true);
-      }
-    } else {
-      message("signUpMessage", "Account created. Check your email to confirm it, then sign in to finish setting up your username.");
+    try {
+      await authenticateWithUsername("signup", username, $("signUpPassword").value);
+      message("signUpMessage", "Account created. You're ready to play.");
+      $("signUpForm").reset();
+    } catch (error) {
+      message("signUpMessage", localiseError(error), true);
     }
   };
   $("usernameForm").onsubmit = async event => {
