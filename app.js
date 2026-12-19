@@ -9,10 +9,19 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
 });
 
 const $ = id => document.getElementById(id);
-const glyph = {
-  wk:"♔", wq:"♕", wr:"♖", wb:"♗", wn:"♘", wp:"♙",
-  bk:"♚", bq:"♛", br:"♜", bb:"♝", bn:"♞", bp:"♟"
+const pieceShapes = {
+  p: '<path class="piece-base" d="M25 81h50l-5 9H30z"/><path class="piece-main" d="M36 73c1-8 5-14 11-19-6-4-9-10-9-17a12 12 0 1 1 24 0c0 7-3 13-9 17 6 5 10 11 11 19z"/><path class="piece-detail" d="M43 57h14M39 74h22"/>',
+  r: '<path class="piece-base" d="M19 82h62l-5 9H24z"/><path class="piece-main" d="M27 76V39h9V25h9v12h10V25h9v14h9v37z"/><path class="piece-detail" d="M27 47h46M35 53v17m30-17v17M24 79h52"/>',
+  n: '<path class="piece-base" d="M19 82h62l-5 9H24z"/><path class="piece-main" d="M27 77c4-12 7-19 13-26-5-5-7-11-6-19l12 6 7-17 7 5 12-1-4 12 8 9-7 10c-2 8 1 13 6 21z"/><path class="piece-detail" d="M44 42l8-8 8 4-5 8z"/><circle class="piece-eye" cx="63" cy="39" r="2.6"/>',
+  b: '<path class="piece-base" d="M21 82h58l-5 9H26z"/><path class="piece-main" d="M35 76c2-8 8-14 13-21-7-6-10-13-9-21 1-10 6-17 11-23 5 7 10 13 11 23 1 8-2 15-9 21 5 7 11 13 13 21z"/><path class="piece-detail" d="M54 18L45 49l10-6-8 18"/>',
+  q: '<path class="piece-base" d="M18 82h64l-6 9H24z"/><path class="piece-main" d="M27 75l-7-29 18 13 12-26 12 26 18-13-7 29z"/><path class="piece-detail" d="M29 70h42M38 59l-9-13m21 13V34m21 12L62 59"/><circle class="piece-orb" cx="20" cy="43" r="5"/><circle class="piece-orb" cx="50" cy="31" r="5"/><circle class="piece-orb" cx="80" cy="43" r="5"/>',
+  k: '<path class="piece-base" d="M18 82h64l-6 9H24z"/><path class="piece-main" d="M28 76c1-10 7-17 14-22-5-5-7-10-7-16h30c0 6-2 11-7 16 7 5 13 12 14 22z"/><path class="piece-detail" d="M50 8v28m-11-17h22M34 76h32"/>'
 };
+function pieceMarkup(color, type) {
+  const side = color === "w" ? "white" : "black";
+  const shape = pieceShapes[type] || pieceShapes.p;
+  return '<span class="piece ' + side + '" aria-hidden="true"><svg class="piece-svg" viewBox="0 0 100 100" focusable="false">' + shape + '</svg></span>';
+}
 const state = {
   user: null, profile: null, chess: new Chess(), mode: null, game: null,
   selected: null, legal: [], flipped: false, lastMove: null,
@@ -170,15 +179,15 @@ function renderBoard() {
       const isSelected = state.selected === square;
       const isTarget = state.legal.some(move => move.to === square);
       const isLast = state.lastMove && (state.lastMove.from === square || state.lastMove.to === square);
-      const pieceHtml = piece
-        ? '<span class="piece ' + (piece.color === "w" ? "white" : "black") + '">' + glyph[piece.color + piece.type] + '</span>'
-        : "";
+      const pieceHtml = piece ? pieceMarkup(piece.color, piece.type) : "";
       html += '<button type="button" class="square ' + (light ? "light" : "dark") +
         (isSelected ? " selected" : "") + (isLast ? " last-move" : "") +
         '" data-square="' + square + '" aria-label="' + square + (piece ? " " + piece.color + " " + piece.type : "") + '">' +
         pieceHtml + (isTarget ? '<span class="legal-dot"></span>' : "") + '</button>';
     }
   }
+  $("blackBar").querySelector(".piece-avatar").innerHTML = pieceMarkup("b", "k");
+  $("whiteBar").querySelector(".piece-avatar").innerHTML = pieceMarkup("w", "k");
   board.innerHTML = html;
   board.querySelectorAll("[data-square]").forEach(button => {
     button.addEventListener("click", () => handleSquareClick(button.dataset.square));
@@ -198,7 +207,7 @@ function showPromotionChoices(from, to, moves) {
     const color = state.chess.turn();
     const letter = move.promotion;
     return '<button type="button" data-promotion="' + letter + '" aria-label="' + letter + '">' +
-      glyph[color + letter] + '</button>';
+      pieceMarkup(color, letter) + '</button>';
   }).join("");
   $("promotionPicker").classList.remove("hidden");
   $("promotionChoices").querySelectorAll("[data-promotion]").forEach(button => {
@@ -682,7 +691,7 @@ function analyseFen(fen, depth) {
       activeStockfishSearch = null;
       stockfishWorker?.postMessage("stop");
       reject(new Error("Stockfish analysis timed out."));
-    }, 45000);
+    }, depth >= 22 ? 600000 : depth >= 18 ? 180000 : 45000);
     activeStockfishSearch = search;
     stockfishWorker.postMessage("position fen " + fen);
     stockfishWorker.postMessage("go depth " + depth);
@@ -697,17 +706,45 @@ function engineScoreForMover(score, flip = false) {
   return flip ? -value : value;
 }
 
-function classifyMove(loss, playedBest) {
+function classifyMove(loss, playedBest, beforeValue, afterValue, sacrifice) {
+  if (beforeValue !== null && beforeValue >= 300 && afterValue !== null && afterValue < 100) return "Missed win";
+  if (sacrifice && loss <= 25) return "Brilliant";
+  if (beforeValue !== null && afterValue !== null && beforeValue <= 0 && afterValue >= 300 && loss <= 15) return "Great";
   if (playedBest) return "Best";
-  if (loss >= 250) return "Blunder";
-  if (loss >= 100) return "Mistake";
-  if (loss >= 50) return "Inaccuracy";
-  return "Good";
+  if (loss <= 10) return "Excellent";
+  if (loss <= 30) return "Good";
+  if (loss <= 75) return "Inaccuracy";
+  if (loss <= 150) return "Mistake";
+  return "Blunder";
 }
-
-function uciForMove(move) {
-  return move.from + move.to + (move.promotion || "");
+function uciForMove(move) { return move.from + move.to + (move.promotion || ""); }
+function gamePhase(chess, fullMoveNumber) {
+  const pieces = chess.board().flat().filter(Boolean);
+  const queens = pieces.filter(piece => piece.type === "q").length;
+  const material = pieces.reduce((sum, piece) => sum + ({ q: 9, r: 5, b: 3, n: 3, p: 1 }[piece.type] || 0), 0);
+  if (fullMoveNumber <= 12 && queens === 2 && material >= 50) return "Opening";
+  if (queens === 0 || material <= 25) return "Endgame";
+  return "Middlegame";
 }
+function moveType(move) {
+  if (move.promotion) return "Promotion";
+  if (move.san === "O-O" || move.san === "O-O-O") return "Castling";
+  if (move.san.includes("#")) return "Checkmate";
+  if (move.captured) return "Capture";
+  if (move.san.includes("+")) return "Check";
+  return "Quiet move";
+}
+function isSoundSacrifice(afterFen, move) {
+  const value = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 99 };
+  const afterBoard = new Chess(afterFen);
+  const movedPiece = afterBoard.get(move.to);
+  if (!movedPiece || movedPiece.type === "p" || movedPiece.type === "k") return false;
+  const canBeTaken = afterBoard.moves({ verbose: true }).some(reply => reply.to === move.to && !!reply.captured);
+  if (!canBeTaken) return false;
+  const capturedValue = move.captured ? value[move.captured] || 0 : 0;
+  return (value[movedPiece.type] || 0) > capturedValue;
+}
+function categoryClass(category) { return category.toLowerCase().replaceAll(" ", "-"); }
 
 async function reviewCurrentGame() {
   if (state.reviewBusy) return;
@@ -718,12 +755,8 @@ async function reviewCurrentGame() {
   }
   const depth = Number($("reviewDepth").value || 12);
   const game = new Chess();
-  try {
-    game.loadPgn(pgn);
-  } catch {
-    message("reviewStatus", "Could not load this game's move history.", true);
-    return;
-  }
+  try { game.loadPgn(pgn); }
+  catch { message("reviewStatus", "Could not load this game's move history.", true); return; }
   const moves = game.history({ verbose: true });
   if (!moves.length) return;
 
@@ -734,7 +767,7 @@ async function reviewCurrentGame() {
   $("reviewSummary").classList.add("hidden");
   $("reviewResults").innerHTML = "";
   message("reviewStatus", "Starting Stockfish…");
-  const totals = { Best: 0, Good: 0, Inaccuracy: 0, Mistake: 0, Blunder: 0 };
+  const totals = { Brilliant: 0, Great: 0, Best: 0, Excellent: 0, Good: 0, Inaccuracy: 0, Mistake: 0, Blunder: 0, "Missed win": 0 };
 
   try {
     await ensureStockfish();
@@ -743,46 +776,50 @@ async function reviewCurrentGame() {
       if (reviewCancelled) break;
       const move = moves[i];
       const beforeFen = replay.fen();
-      message("reviewStatus", "Reviewing move " + (i + 1) + " of " + moves.length + "…");
+      const beforeBoard = new Chess(beforeFen);
+      const phase = gamePhase(beforeBoard, Math.floor(i / 2) + 1);
+      const kind = moveType(move);
+      message("reviewStatus", "Analysing move " + (i + 1) + " of " + moves.length + " · depth " + depth + "…");
       const before = await analyseFen(beforeFen, depth);
       if (reviewCancelled) break;
       replay.move({ from: move.from, to: move.to, promotion: move.promotion || "q" });
-      const after = await analyseFen(replay.fen(), depth);
+      const afterFen = replay.fen();
+      const after = await analyseFen(afterFen, depth);
       const best = before.bestMove;
       const playedBest = best === uciForMove(move);
       const beforeValue = engineScoreForMover(before.score);
       const afterValue = engineScoreForMover(after.score, true);
       const loss = beforeValue === null || afterValue === null ? 0 : Math.max(0, beforeValue - afterValue);
-      const grade = classifyMove(loss, playedBest);
+      const sacrifice = isSoundSacrifice(afterFen, move);
+      const grade = classifyMove(loss, playedBest, beforeValue, afterValue, sacrifice);
       totals[grade] = (totals[grade] || 0) + 1;
 
       let bestSan = best || "—";
       if (best && /^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(best)) {
         try {
           const bestBoard = new Chess(beforeFen);
-          const bestMoveSan = bestBoard.move({
-            from: best.slice(0, 2),
-            to: best.slice(2, 4),
-            promotion: best.length > 4 ? best[4] : undefined
-          });
+          const bestMoveSan = bestBoard.move({ from: best.slice(0, 2), to: best.slice(2, 4), promotion: best.length > 4 ? best[4] : undefined });
           if (bestMoveSan) bestSan = bestMoveSan.san;
         } catch {}
       }
 
-      const shownLoss = beforeValue === null || afterValue === null ? "—" : Math.round(loss) + " cp lost";
+      const shownLoss = beforeValue === null || afterValue === null ? "Evaluation unavailable" : (Math.round(loss) + " cp lost");
       const label = Math.floor(i / 2) + 1 + (move.color === "w" ? ". " : "… ") + move.san;
+      const gradeCss = categoryClass(grade);
       $("reviewResults").insertAdjacentHTML("beforeend",
-        '<div class="review-move"><strong>' + escapeHtml(label) +
-        '</strong><span class="review-grade ' + grade.toLowerCase() + '">' + grade +
-        '</span><small>Stockfish best: ' + escapeHtml(bestSan) + ' · ' + shownLoss + '</small></div>');
+        '<div class="review-move">' +
+          '<div class="review-move-title"><strong>' + escapeHtml(label) + '</strong><span class="review-grade ' + gradeCss + '">' + escapeHtml(grade) + '</span></div>' +
+          '<div class="review-tags"><span>' + phase + '</span><span>' + kind + '</span></div>' +
+          '<small>Stockfish best: ' + escapeHtml(bestSan) + ' · ' + shownLoss + '</small>' +
+        '</div>');
     }
 
     if (moves.length && !reviewCancelled) {
       $("reviewSummary").innerHTML =
-        '<div class="review-stat"><b>' + totals.Best + '</b><small>Best</small></div>' +
-        '<div class="review-stat"><b>' + totals.Good + '</b><small>Good</small></div>' +
-        '<div class="review-stat"><b>' + totals.Inaccuracy + '</b><small>Inaccuracies</small></div>' +
-        '<div class="review-stat"><b>' + (totals.Mistake + totals.Blunder) + '</b><small>Mistakes + blunders</small></div>';
+        '<div class="review-stat"><b>' + (totals.Brilliant + totals.Great) + '</b><small>Brilliant / Great</small></div>' +
+        '<div class="review-stat"><b>' + (totals.Best + totals.Excellent) + '</b><small>Best / Excellent</small></div>' +
+        '<div class="review-stat"><b>' + (totals.Good + totals.Inaccuracy) + '</b><small>Good / Inaccuracy</small></div>' +
+        '<div class="review-stat"><b>' + (totals.Mistake + totals.Blunder + totals["Missed win"]) + '</b><small>Mistakes / Blunders</small></div>';
       $("reviewSummary").classList.remove("hidden");
     }
     message("reviewStatus", reviewCancelled ? "Review cancelled" : "Finished · depth " + depth);
