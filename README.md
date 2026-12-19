@@ -70,3 +70,10 @@ Add the GitHub Pages URL and any local development URL (for example `http://loca
 
 - [chess.js](https://github.com/jhlywa/chess.js) — legal chess rules.
 - [Supabase JavaScript client](https://github.com/supabase/supabase-js) — authentication, database access and realtime updates.
+
+
+## Username-only accounts and game review
+
+Players create accounts and sign in with a username and password. The chess Edge Function maps usernames to Supabase Auth users; passwords are still handled by Supabase Auth and are not stored in the chess profile table. New account Auth emails use internal-only .invalid addresses and are never shown in the interface. Login attempts and signups are rate-limited.
+
+The Stockfish review runs in the browser using the Stockfish 19 lite single-threaded WebAssembly build. It analyses the game's PGN locally; the game is not sent to an external analysis API. The engine is GPL-3.0 licensed.
