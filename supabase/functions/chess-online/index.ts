@@ -10,21 +10,144 @@ const cors = {
 const respond = (body: Record<string, unknown>, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: cors });
 
+const usernamePattern = /^[A-Za-z0-9_]{3,20}$/;
+const escapeIlike = (value: string) => value.replaceAll("_", "\\_");
+
+async function hashBucket(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function allowAuthAttempt(admin: any, req: Request, action: "signup" | "login", username: string) {
+  const ip = req.headers.get("cf-connecting-ip")
+    || req.headers.get("x-real-ip")
+    || req.headers.get("x-forwarded-for")?.split(",")[0].trim()
+    || "unknown";
+  const ipLimit = action === "signup" ? 5 : 60;
+  const windowSeconds = action === "signup" ? 3600 : 900;
+  const ipResult = await admin.rpc("chess_take_auth_rate_limit", {
+    p_bucket_hash: await hashBucket(action + "|ip|" + ip),
+    p_action: action,
+    p_max_attempts: ipLimit,
+    p_window_seconds: windowSeconds
+  });
+  if (ipResult.error) throw ipResult.error;
+  if (!ipResult.data) return false;
+
+  if (action === "login") {
+    const userResult = await admin.rpc("chess_take_auth_rate_limit", {
+      p_bucket_hash: await hashBucket("login|username|" + username.toLowerCase()),
+      p_action: "login",
+      p_max_attempts: 10,
+      p_window_seconds: 900
+    });
+    if (userResult.error) throw userResult.error;
+    if (!userResult.data) return false;
+  }
+  return true;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return respond({ error: "POST requests only." }, 405);
 
   try {
-    const authorization = req.headers.get("Authorization") || "";
-    const token = authorization.replace(/^Bearer\s+/i, "");
-    if (!token) return respond({ error: "Sign in to play online." }, 401);
-
     const url = Deno.env.get("SUPABASE_URL") || "";
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
     if (!url || !anonKey || !serviceKey) {
-      return respond({ error: "The online chess service is not fully configured." }, 503);
+      return respond({ error: "The chess service is not fully configured." }, 503);
     }
+
+    const admin = createClient(url, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+    const authClient = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
+
+    const body = await req.json();
+    const action = String(body.action || "");
+
+    // Username/password-only registration and login. Supabase Auth still hashes
+    // and verifies passwords; the synthetic email is never shown to players.
+    if (action === "signup" || action === "login") {
+      const username = String(body.username || "").trim();
+      const password = String(body.password || "");
+      if (!usernamePattern.test(username)) {
+        return respond({ error: "Use a username with 3–20 letters, numbers or underscores." }, 400);
+      }
+      if (password.length < 8 || password.length > 72) {
+        return respond({ error: "Your password must be between 8 and 72 characters." }, 400);
+      }
+
+      const allowed = await allowAuthAttempt(admin, req, action, username);
+      if (!allowed) return respond({ error: "Too many attempts. Please try again later." }, 429);
+
+      const { data: profile, error: profileError } = await admin
+        .from("chess_profiles")
+        .select("user_id,username")
+        .ilike("username", escapeIlike(username))
+        .maybeSingle();
+      if (profileError) throw profileError;
+
+      if (action === "signup") {
+        if (profile) return respond({ error: "That username is already taken. Try another one." }, 409);
+
+        const hiddenEmail = crypto.randomUUID().replaceAll("-", "") + "@accounts.chess.invalid";
+        const { data: created, error: createError } = await admin.auth.admin.createUser({
+          email: hiddenEmail,
+          password,
+          email_confirm: true,
+          user_metadata: { chess_username: username }
+        });
+        if (createError || !created.user) {
+          console.error("Chess account creation failed:", createError?.message || "No user returned");
+          return respond({ error: "Could not create this account. Check the password and try again." }, 400);
+        }
+
+        const { error: insertError } = await admin.from("chess_profiles").insert({
+          user_id: created.user.id,
+          username
+        });
+        if (insertError) {
+          await admin.auth.admin.deleteUser(created.user.id);
+          if (insertError.code === "23505") {
+            return respond({ error: "That username is already taken. Try another one." }, 409);
+          }
+          throw insertError;
+        }
+
+        const { data: signedUp, error: signInError } = await authClient.auth.signInWithPassword({
+          email: hiddenEmail,
+          password
+        });
+        if (signInError || !signedUp.session || !signedUp.user) {
+          console.error("New Chess account could not start a session:", signInError?.message || "No session returned");
+          return respond({ error: "Account created, but sign-in failed. Please sign in with your username and password." }, 500);
+        }
+        return respond({ session: signedUp.session, user: signedUp.user });
+      }
+
+      if (!profile) return respond({ error: "Incorrect username or password." }, 401);
+      const { data: authUser, error: userError } = await admin.auth.admin.getUserById(profile.user_id);
+      if (userError || !authUser.user?.email) {
+        return respond({ error: "Incorrect username or password." }, 401);
+      }
+      const { data: signedIn, error: signInError } = await authClient.auth.signInWithPassword({
+        email: authUser.user.email,
+        password
+      });
+      if (signInError || !signedIn.session || !signedIn.user) {
+        return respond({ error: "Incorrect username or password." }, 401);
+      }
+      return respond({ session: signedIn.session, user: signedIn.user });
+    }
+
+    // All game operations still require a genuine Supabase user session.
+    const authorization = req.headers.get("Authorization") || "";
+    const token = authorization.replace(/^Bearer\s+/i, "");
+    if (!token) return respond({ error: "Sign in to play online." }, 401);
 
     const userClient = createClient(url, anonKey, {
       global: { headers: { Authorization: authorization } },
@@ -33,12 +156,6 @@ Deno.serve(async (req: Request) => {
     const { data: auth, error: authError } = await userClient.auth.getUser(token);
     if (authError || !auth.user) return respond({ error: "Your session expired. Sign in again." }, 401);
     const user = auth.user;
-
-    const admin = createClient(url, serviceKey, {
-      auth: { persistSession: false, autoRefreshToken: false }
-    });
-    const body = await req.json();
-    const action = String(body.action || "");
 
     const { data: profile, error: profileError } = await admin
       .from("chess_profiles").select("user_id").eq("user_id", user.id).maybeSingle();
@@ -102,8 +219,9 @@ Deno.serve(async (req: Request) => {
       catch { return respond({ error: "That is not a legal move." }, 400); }
       if (!move) return respond({ error: "That is not a legal move." }, 400);
 
+      const now = new Date().toISOString();
       const updates: Record<string, unknown> = {
-        fen: chess.fen(), pgn: chess.pgn(), last_move_at: new Date().toISOString()
+        fen: chess.fen(), pgn: chess.pgn(), last_move_at: now
       };
       if (chess.isGameOver()) {
         updates.status = "completed";
@@ -159,7 +277,7 @@ Deno.serve(async (req: Request) => {
 
     return respond({ error: "Unknown chess action." }, 400);
   } catch (error) {
-    console.error("Chess online error:", error);
+    console.error("Chess service error:", error);
     return respond({ error: error instanceof Error ? error.message : "The chess service failed." }, 500);
   }
 });
