@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b111b">
   <meta name="description" content="Play chess online with friends or locally. Create an account, find a match and improve your game.">
   <title>Chess — Play online</title>
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=5">
 </head>
 <body>
   <header class="topbar">
@@ -74,13 +74,19 @@
           </section>
           <section class="panel review-panel">
             <div class="panel-heading"><h3>Stockfish review</h3><span id="reviewStatus" class="mini-label">READY</span></div>
-            <p class="review-copy">Analyse the moves in this game with Stockfish running locally in your browser.</p>
+            <p class="review-copy">Analyse every move with Stockfish running on your device. Depth 26 is much slower and can take a long time on longer games.</p>
+            <div class="review-key" aria-label="Move categories">
+              <span class="review-grade brilliant">Brilliant</span><span class="review-grade great">Great</span><span class="review-grade best">Best</span><span class="review-grade excellent">Excellent</span><span class="review-grade good">Good</span><span class="review-grade inaccuracy">Inaccuracy</span><span class="review-grade mistake">Mistake</span><span class="review-grade blunder">Blunder</span>
+            </div>
             <div class="review-controls">
               <label for="reviewDepth">Depth</label>
               <select id="reviewDepth" aria-label="Stockfish analysis depth">
                 <option value="10">10 · Quick</option>
                 <option value="12" selected>12 · Balanced</option>
                 <option value="14">14 · Detailed</option>
+                <option value="18">18 · Strong</option>
+                <option value="22">22 · Very strong</option>
+                <option value="26">26 · Maximum</option>
               </select>
             </div>
             <button id="reviewGame" class="primary block" type="button" disabled>Review with Stockfish</button>
@@ -164,6 +170,6 @@
     <footer class="site-footer"><span>CHESS · PLAY FAIR · HAVE FUN</span><span>Legal moves powered by chess.js</span></footer>
   </main>
 
-  <script type="module" src="./app.js?v=5"></script>
+  <script type="module" src="./app.js?v=6"></script>
 </body>
 </html>
